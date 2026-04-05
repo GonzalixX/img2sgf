@@ -1,135 +1,123 @@
 import cv2
 import numpy as np
 import os
+import subprocess
+import time
+from watchdog.observers import Observer
+from watchdog.events import FileSystemEventHandler
 
-class GoBoardRecognizerV6:
+class GoBoardRecognizer:
     def __init__(self):
         self.letters = "abcdefghijklmnopqrs"
         self.debug_dir = r"C:\Users\gonza\Documents\Proyectos\go\img2sgf\debug"
+        self.output_dir = r"C:\Users\gonza\Documents\Proyectos\go\img2sgf\sgf_output"
+        self.katrain_path = r"C:\Users\gonza\Documents\Proyectos\go\KaTrain.exe"
 
     def save_debug(self, img, name):
+        if not os.path.exists(self.debug_dir): os.makedirs(self.debug_dir)
         cv2.imwrite(os.path.join(self.debug_dir, name), img)
 
-    def process(self, image_path):
-        img = cv2.imread(image_path)
-        if img is None: return
+    def process_image(self, image_path):
+        print(f"\n--- Procesando con Triple Filtro: {os.path.basename(image_path)} ---")
+        full_img = cv2.imread(image_path)
+        if full_img is None: return None
         filename = os.path.basename(image_path)
         
-        # --- PASO 1: Máscara de Madera (HSV) ---
-        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-        lower_wood = np.array([10, 30, 50])
-        upper_wood = np.array([30, 255, 255])
-        wood_mask = cv2.inRange(hsv, lower_wood, upper_wood)
-        self.save_debug(wood_mask, f"step1_mask_{filename}")
-
-        # --- PASO 2: Detección de Líneas ---
-        # Usamos adaptive threshold sobre el área de la máscara
+        # 1. Recorte de UI y limpieza inicial
+        img = full_img[200:-200, :]
+        h, w = img.shape[:2]
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        wood_gray = cv2.bitwise_and(gray, gray, mask=wood_mask)
-        thresh = cv2.adaptiveThreshold(wood_gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 15, 2)
         
-        # Morfología para extraer rejilla
-        kernel_h = cv2.getStructuringElement(cv2.MORPH_RECT, (50, 1))
-        kernel_v = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 50))
+        # --- FILTRO 1 & 2: Rejilla (H y V) ---
+        thresh = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 15, 5)
+        kernel_h = cv2.getStructuringElement(cv2.MORPH_RECT, (w//10, 1))
+        kernel_v = cv2.getStructuringElement(cv2.MORPH_RECT, (1, h//10))
         lines_h_img = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel_h)
         lines_v_img = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel_v)
         
-        self.save_debug(lines_h_img, f"step2_lines_h_{filename}")
-        self.save_debug(lines_v_img, f"step2_lines_v_{filename}")
-
-        # Proyecciones y picos
         h_proj = np.sum(lines_h_img, axis=1)
         v_proj = np.sum(lines_v_img, axis=0)
 
-        def find_grid_lines(proj, min_dist=30):
-            limit = np.max(proj) * 0.2
+        def get_peaks(proj, min_dist=30):
+            limit = np.max(proj) * 0.3
             peaks = []
             for i in range(1, len(proj)-1):
                 if proj[i] > limit and proj[i] >= proj[i-1] and proj[i] >= proj[i+1]:
-                    if not peaks or i - peaks[-1] > min_dist:
-                        peaks.append(i)
+                    if not peaks or i - peaks[-1] > min_dist: peaks.append(i)
             return peaks
 
-        h_peaks = find_grid_lines(h_proj)
-        v_peaks = find_grid_lines(v_proj)
-
-        if len(h_peaks) < 2 or len(v_peaks) < 2:
-            print(f"Error: No se detectaron suficientes líneas en {filename}")
-            return
-
-        # Inferencia de espaciado (por si hay líneas tapadas)
-        h_spacing = np.median(np.diff(h_peaks))
-        v_spacing = np.median(np.diff(v_peaks))
+        h_peaks = get_peaks(h_proj)
+        v_peaks = get_peaks(v_proj)
         
-        print(f"[{filename}] Espaciado detectado: H={h_spacing:.1f}, V={v_spacing:.1f}")
-
-        # --- PASO 3: Detección de Bordes Reales ---
-        # Si hay más de un 60% del espaciado como madera después de la última línea, es un borde.
-        # Si la madera se corta antes, es un recorte.
+        if len(h_peaks) < 2 or len(v_peaks) < 2: return None
         
-        def check_edge(peaks, spacing, mask_proj, is_start=True):
-            if is_start:
-                margin = peaks[0]
-                # Buscar dónde empieza el primer pixel de madera
-                wood_start = np.where(mask_proj > 0)[0][0]
-                return (peaks[0] - wood_start) > (spacing * 0.4)
-            else:
-                margin = len(mask_proj) - peaks[-1]
-                wood_end = np.where(mask_proj > 0)[0][-1]
-                return (wood_end - peaks[-1]) > (spacing * 0.4)
+        spacing = int(np.mean([np.median(np.diff(h_peaks)), np.median(np.diff(v_peaks))]))
+        print(f"Rejilla detectada: {len(h_peaks)}x{len(v_peaks)} (Espaciado: {spacing}px)")
 
-        mask_h_proj = np.sum(wood_mask, axis=1)
-        mask_v_proj = np.sum(wood_mask, axis=0)
+        # --- FILTRO 3: Piedras (Círculos) ---
+        # El radio de una piedra suele ser el 40-45% del espaciado
+        min_r = int(spacing * 0.3)
+        max_r = int(spacing * 0.6)
         
-        is_top_edge = check_edge(h_peaks, h_spacing, mask_h_proj, True)
-        is_bottom_edge = check_edge(h_peaks, h_spacing, mask_h_proj, False)
-        is_left_edge = check_edge(v_peaks, v_spacing, mask_v_proj, True)
-        is_right_edge = check_edge(v_peaks, v_spacing, mask_v_proj, False)
+        # Suavizado para mejorar detección de círculos
+        blurred = cv2.medianBlur(gray, 5)
+        circles = cv2.HoughCircles(blurred, cv2.HOUGH_GRADIENT, dp=1.2, minDist=spacing*0.8,
+                                  param1=50, param2=30, minRadius=min_r, maxRadius=max_r)
+        
+        stones = [] # Almacenará (x, y, color)
+        if circles is not None:
+            circles = np.uint16(np.around(circles))
+            for c in circles[0, :]:
+                cx, cy, r = c
+                # Determinar color por el centro del círculo
+                mask = np.zeros(gray.shape, dtype=np.uint8)
+                cv2.circle(mask, (cx, cy), int(r*0.5), 255, -1)
+                mean_val = cv2.mean(gray, mask=mask)[0]
+                color = 'B' if mean_val < 100 else 'W' if mean_val > 180 else None
+                if color: stones.append((cx, cy, color))
 
-        print(f"Bordes detectados: Top={is_top_edge}, Bottom={is_bottom_edge}, Left={is_left_edge}, Right={is_right_edge}")
-
-        # --- PASO 4: Clasificación de Piedras ---
-        debug_grid = img.copy()
+        # --- RECONSTRUCCIÓN FINAL ---
         board_data = []
-        for i, py in enumerate(h_peaks):
+        debug_img = img.copy()
+        
+        # Dibujar rejilla en debug
+        for py in h_peaks: cv2.line(debug_img, (0, py), (w, py), (200, 200, 200), 1)
+        for px in v_peaks: cv2.line(debug_img, (px, 0), (px, h), (200, 200, 200), 1)
+
+        for py in h_peaks:
             row = []
-            for j, px in enumerate(v_peaks):
-                # Punto de muestreo
-                patch = img[py-5:py+5, px-5:px+5]
-                avg_color = np.mean(patch, axis=(0, 1))
-                brightness = np.mean(avg_color)
+            for px in v_peaks:
+                # Buscar si hay algún círculo cerca de esta intersección
+                found_stone = '.'
+                for sx, sy, sc in stones:
+                    dist = np.sqrt((px-sx)**2 + (py-sy)**2)
+                    if dist < spacing * 0.4:
+                        found_stone = sc
+                        break
                 
-                state = '.'
-                color = (0, 255, 0) # Verde para vacío
-                if brightness < 80: 
-                    state = 'B'
-                    color = (0, 0, 255) # Rojo para negras
-                elif brightness > 190: 
-                    state = 'W'
-                    color = (255, 0, 0) # Azul para blancas
-                
-                row.append(state)
-                cv2.circle(debug_grid, (px, py), 10, color, 2)
+                row.append(found_stone)
+                # Dibujar debug
+                mark_color = (0, 255, 0) # Verde = Vacío
+                if found_stone == 'B': mark_color = (0, 0, 255)
+                elif found_stone == 'W': mark_color = (255, 0, 0)
+                cv2.circle(debug_img, (px, py), 10, mark_color, -1 if found_stone != '.' else 1)
             board_data.append(row)
+
+        self.save_debug(debug_img, f"final_recognition_{filename}")
+
+        # Mapeo a 19x19
+        edge_t = h_peaks[0] > spacing * 0.7
+        edge_l = v_peaks[0] > spacing * 0.7
+        r_off = 0 if edge_t else (19 - len(h_peaks)) // 2
+        c_off = 0 if edge_l else (19 - len(v_peaks)) // 2
         
-        self.save_debug(debug_grid, f"step3_grid_{filename}")
+        sgf_path = os.path.join(self.output_dir, filename.split('.')[0] + ".sgf")
+        self.write_sgf(board_data, r_off, c_off, sgf_path)
+        return sgf_path
 
-        # --- PASO 5: Mapeo a 19x19 y SGF ---
-        # Si es borde inferior, la última fila es la 19. Si es borde superior, la primera es la 1.
-        row_offset = 0
-        if is_bottom_edge: row_offset = 19 - len(h_peaks)
-        elif not is_top_edge: row_offset = (19 - len(h_peaks)) // 2 # Al centro si no hay pistas
-        
-        col_offset = 0
-        if is_right_edge: col_offset = 19 - len(v_peaks)
-        elif not is_left_edge: col_offset = (19 - len(v_peaks)) // 2
-
-        self.write_sgf(board_data, row_offset, col_offset, filename.replace(".jpeg", ".sgf"))
-
-    def write_sgf(self, board, r_off, c_off, name):
+    def write_sgf(self, board, r_off, c_off, path):
         sgf = "(;GM[1]FF[4]SZ[19]"
-        aw = ""
-        ab = ""
+        aw, ab = "", ""
         for i, row in enumerate(board):
             for j, val in enumerate(row):
                 r, c = r_off + i, c_off + j
@@ -137,16 +125,37 @@ class GoBoardRecognizerV6:
                     pos = f"[{self.letters[c]}{self.letters[r]}]"
                     if val == 'W': aw += f"AW{pos}"
                     elif val == 'B': ab += f"AB{pos}"
-        
         sgf += aw + ab + ")"
-        path = os.path.join(r"C:\Users\gonza\Documents\Proyectos\go\img2sgf\sgf_output", name)
-        with open(path, "w") as f:
-            f.write(sgf)
-        print(f"SGF guardado: {path}")
+        with open(path, "w") as f: f.write(sgf)
+        print(f"SGF listo: {os.path.basename(path)}")
+
+    def open_in_katrain(self, sgf_path):
+        subprocess.Popen([self.katrain_path, sgf_path])
+
+class NewImageHandler(FileSystemEventHandler):
+    def __init__(self, recognizer): self.recognizer = recognizer
+    def on_created(self, event):
+        if not event.is_directory and event.src_path.lower().endswith(('.png', '.jpg', '.jpeg')):
+            time.sleep(2)
+            sgf = self.recognizer.process_image(event.src_path)
+            if sgf: self.recognizer.open_in_katrain(sgf)
 
 if __name__ == "__main__":
-    recognizer = GoBoardRecognizerV6()
-    capturas_dir = r"C:\Users\gonza\Documents\Proyectos\go\img2sgf\capturas"
-    for f in os.listdir(capturas_dir):
-        if f.endswith(".jpeg") or f.endswith(".jpg"):
-            recognizer.process(os.path.join(capturas_dir, f))
+    import sys
+    rec = GoBoardRecognizer()
+    path = r"C:\Users\gonza\Documents\Proyectos\go\img2sgf\capturas"
+    
+    if "--once" in sys.argv:
+        for f in os.listdir(path):
+            if f.lower().endswith(('.png', '.jpg', '.jpeg')):
+                rec.process_image(os.path.join(path, f))
+    else:
+        print(f"WATCHER ACTIVO: {path}")
+        observer = Observer()
+        observer.schedule(NewImageHandler(rec), path, recursive=False)
+        observer.start()
+        try:
+            while True: time.sleep(1)
+        except KeyboardInterrupt:
+            observer.stop()
+        observer.join()

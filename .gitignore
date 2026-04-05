@@ -36,3 +36,4 @@ ENV/
 sgf_output/*.sgf
 capturas/*
 !capturas/.gitkeep
+debug
