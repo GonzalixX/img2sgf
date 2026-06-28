@@ -36,4 +36,13 @@ ENV/
 sgf_output/*.sgf
 capturas/*
 !capturas/.gitkeep
-debug
+debug/
+
+# Virtual environment
+.venv/
+
+# Claude Code workspace
+.claude/
+
+# Local project notes
+ESTADO_PROYECTO.md
