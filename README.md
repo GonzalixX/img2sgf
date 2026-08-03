@@ -1,26 +1,53 @@
-# img2sgf - Go Board Recognition for KaTrain
+# img2sgf - Reconocimiento de tsumegos para KaTrain
 
-Este proyecto permite convertir capturas de pantalla o fotos de problemas de Go (Tsumego) en archivos SGF para su análisis automático en KaTrain.
+Convierte capturas de pantalla de problemas de Go (vista **parcial** del
+tablero, en perspectiva) en archivos SGF listos para analizar en KaTrain.
 
-## Características principales
-- Reconocimiento de piedras blancas y negras mediante visión artificial (OpenCV).
-- **Detección de tableros parciales:** Identificación inteligente de esquinas, bordes o zonas centrales para situar el problema correctamente en un tablero de 19x19.
-- Integración con KaTrain para apertura automática del análisis.
+## Qué hace
+
+- Aísla el tablero por la textura de madera del goban (ignora barras de UI,
+  fondo y notch del móvil).
+- Estima los dos **puntos de fuga** de la cuadrícula y rectifica el tablero a
+  vista cenital, aunque solo se vea un trozo.
+- Decide qué lados visibles son el **borde real** del goban (por continuidad de
+  las líneas perpendiculares y por el grosor de la línea de borde).
+- Sitúa la vista parcial en el tablero **19x19** absoluto y clasifica las
+  piedras.
+- Escribe el SGF y, opcionalmente, lo abre en KaTrain.
+
+## Uso
+
+```bash
+uv run src/main.py                    # procesa todas las imágenes de capturas/
+uv run src/main.py foto.jpeg          # una sola imagen
+uv run src/main.py --open foto.jpeg   # y la abre en KaTrain
+```
+
+Modo vigilante (deja la captura en `capturas/` y aparece el SGF solo):
+
+```bash
+uv run src/watcher.py
+```
+
+o doble clic en `lanzar_vigilante.bat`.
 
 ## Estructura
-- `src/`: Código fuente en Python.
-- `capturas/`: Carpeta para depositar las imágenes a procesar.
-- `sgf_output/`: Archivos SGF generados listos para KaTrain.
 
-## Requisitos (Tentativos)
-- Python 3.10+
-- OpenCV
-- NumPy
-- Sabaki SGF Parser (o similar para generar SGF)
+- `src/detector.py` — motor de visión (rectificado, rejilla, bordes, piedras).
+- `src/main.py` — CLI, generación de SGF e imágenes de depuración.
+- `src/watcher.py` — vigila `capturas/` y procesa lo que aparezca.
+- `capturas/` — imágenes de entrada (`procesado/` y `fallidas/` tras vigilarlas).
+- `sgf_output/` — SGF generados.
+- `debug/<imagen>/` — pasos intermedios; `06_overlay.png` (rejilla y piedras
+  sobre la foto) y `07_board.png` (tablero 19x19 reconstruido) son los útiles
+  para revisar de un vistazo.
+- `tests/` — regresión y robustez.
 
-## Hoja de Ruta
-1. [ ] Script básico de detección de rejilla.
-2. [ ] Clasificación de puntos (vacío, negro, blanco).
-3. [ ] Lógica de posicionamiento en tablero 19x19 (esquinas/bordes).
-4. [ ] Generación de archivo SGF.
-5. [ ] Automatización de apertura en KaTrain.
+## Estado
+
+13/13 capturas de prueba correctas, verificadas una a una. Detalles del
+algoritmo, resultados y limitaciones en [ESTADO_PROYECTO.md](ESTADO_PROYECTO.md).
+
+## Requisitos
+
+Python 3.13 y `uv sync` (opencv-python, numpy, pillow, watchdog).
