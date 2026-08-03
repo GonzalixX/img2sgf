@@ -41,7 +41,9 @@ o doble clic en `lanzar_vigilante.bat`.
 - `debug/<imagen>/` — pasos intermedios; `06_overlay.png` (rejilla y piedras
   sobre la foto) y `07_board.png` (tablero 19x19 reconstruido) son los útiles
   para revisar de un vistazo.
-- `tests/` — regresión y robustez.
+- `tests/` — regresión y robustez; `tests/muestras/` es el corpus de referencia
+  versionado (13 capturas verificadas a mano), independiente de `capturas/`
+  porque el vigilante vacía la bandeja de entrada.
 
 ## Estado
 

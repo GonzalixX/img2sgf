@@ -22,12 +22,19 @@ def board_string(stones, size=19):
         "".join(stones.get((i, j), ".") for i in range(size)) for j in range(size))
 
 
+SAMPLES_DIR = os.path.join(ROOT, "tests", "muestras")
+
+
 def sample_images():
-    """Capturas de referencia: la bandeja de entrada y las ya procesadas."""
+    """Corpus de referencia versionado en tests/muestras/.
+
+    Es una carpeta propia y no `capturas/` porque el vigilante vacia la bandeja
+    de entrada (mueve las imagenes a procesado/) y los tests dejarian de tener
+    con que comparar.
+    """
     out = []
-    for d in ("capturas", os.path.join("capturas", "procesado")):
-        for ext in ("*.jp*g", "*.png"):
-            out += glob.glob(os.path.join(ROOT, d, ext))
+    for ext in ("*.jp*g", "*.png"):
+        out += glob.glob(os.path.join(SAMPLES_DIR, ext))
     return sorted(out, key=os.path.basename)
 
 

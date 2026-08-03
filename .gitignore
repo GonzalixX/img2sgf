@@ -34,6 +34,8 @@ ENV/
 
 # Project specific
 sgf_output/*.sgf
+# capturas/ es la bandeja de entrada (el vigilante la vacia); el corpus de
+# referencia de los tests vive versionado en tests/muestras/
 capturas/*
 !capturas/.gitkeep
 debug/
@@ -43,6 +45,3 @@ debug/
 
 # Claude Code workspace
 .claude/
-
-# Local project notes
-ESTADO_PROYECTO.md

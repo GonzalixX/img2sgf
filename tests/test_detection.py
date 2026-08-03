@@ -34,6 +34,9 @@ def main():
         expected = json.load(fh)
 
     files = sample_images()
+    if not files:
+        print("No hay capturas de referencia en tests/muestras/")
+        return 1
     fails = 0
     for f in files:
         name = os.path.basename(f)
